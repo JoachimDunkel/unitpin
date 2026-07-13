@@ -1,0 +1,56 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "UnitPin: Clean",
+      "type": "shell",
+      "command": "${env:HOME}/.cargo/bin/cargo",
+      "args": ["clean"],
+      "hide": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "UnitPin: Test",
+      "type": "shell",
+      "command": "${env:HOME}/.cargo/bin/cargo",
+      "args": ["test"],
+      "hide": true,
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "UnitPin: Rebuild + Test",
+      "dependsOrder": "sequence",
+      "dependsOn": ["UnitPin: Clean", "UnitPin: Test"],
+      "group": "test",
+      "problemMatcher": [],
+      "presentation": {
+        "clear": true,
+        "reveal": "always"
+      }
+    },
+    {
+      "label": "UnitPin: Run Debug",
+      "type": "shell",
+      "command": "${env:HOME}/.cargo/bin/cargo",
+      "args": ["run"],
+      "group": "build",
+      "problemMatcher": ["$rustc"],
+      "presentation": {
+        "clear": true,
+        "reveal": "always"
+      }
+    },
+    {
+      "label": "UnitPin: Run Release",
+      "type": "shell",
+      "command": "${env:HOME}/.cargo/bin/cargo",
+      "args": ["run", "--release"],
+      "group": "build",
+      "problemMatcher": ["$rustc"],
+      "presentation": {
+        "clear": true,
+        "reveal": "always"
+      }
+    }
+  ]
+}

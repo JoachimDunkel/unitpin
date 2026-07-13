@@ -1,0 +1,20 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y libgtk-4-dev pkg-config
+      - run: cargo fmt --check
+      - run: cargo check --release
+      - run: cargo test

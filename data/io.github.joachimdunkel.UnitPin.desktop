@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=UnitPin
+Comment=Monitor and control pinned systemd units
+Exec=unitpin
+Icon=io.github.joachimdunkel.UnitPin
+Terminal=false
+Categories=Utility;
+Keywords=systemd;service;unit;tray;status;
+StartupNotify=false
