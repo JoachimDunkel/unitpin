@@ -31,6 +31,19 @@ impl GuiController {
     pub fn refresh(&self) {
         refresh_units(&self.state);
     }
+
+    /// Refreshes an open window that shows the pinned view. Other views list
+    /// every service; rebuilding them on each external change would reset the
+    /// scroll position while the user browses, so they refresh on demand only.
+    pub fn refresh_pinned_view(&self) {
+        if should_auto_refresh(self.window.is_visible(), selected_view(&self.state)) {
+            self.refresh();
+        }
+    }
+}
+
+fn should_auto_refresh(window_visible: bool, view: ServiceView) -> bool {
+    window_visible && view == ServiceView::Pinned
 }
 
 #[derive(Clone, Debug)]
@@ -693,9 +706,17 @@ impl ServiceView {
 
 #[cfg(test)]
 mod tests {
-    use super::{default_row_order, primary_action, ServiceRow, ServiceView};
+    use super::{default_row_order, primary_action, should_auto_refresh, ServiceRow, ServiceView};
     use crate::domain::{UnitAction, UnitName, UnitScope, UnitState};
     use std::str::FromStr;
+
+    #[test]
+    fn auto_refresh_only_updates_a_visible_pinned_view() {
+        assert!(should_auto_refresh(true, ServiceView::Pinned));
+        assert!(!should_auto_refresh(false, ServiceView::Pinned));
+        assert!(!should_auto_refresh(true, ServiceView::All));
+        assert!(!should_auto_refresh(true, ServiceView::Failed));
+    }
 
     #[test]
     fn default_order_puts_pinned_rows_first() {

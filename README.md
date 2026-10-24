@@ -15,7 +15,8 @@ a full systemd administration UI.
 ## Features
 
 - StatusNotifier/AppIndicator tray menu.
-- Aggregate health icon for pinned services.
+- Aggregate health icon for pinned services, updated live when a service
+  changes state, including changes made outside UnitPin (e.g. `systemctl`).
 - Pinned-first GTK services window.
 - Searchable all-services pin picker.
 - Pin, unpin, start, stop, and restart services.
@@ -84,6 +85,7 @@ make verify
 make run-indicator
 cargo run -- pin --scope user onedrive.service
 cargo run -- pins
+cargo test --test watch_live -- --ignored   # needs a systemd user session
 ```
 
 ## Limitations
@@ -93,7 +95,9 @@ cargo run -- pins
   reliable across tray hosts.
 - Service state and actions currently shell out to `systemctl`.
 - System service actions may require polkit.
-- Updates are refresh-based; push-based systemd D-Bus watching is planned.
+- Live updates rely on systemd's D-Bus signals; if a bus is unavailable,
+  UnitPin falls back to checking every 60 seconds.
+- The services window refreshes on external changes only in the Pinned view.
 - Logs/details are planned but not implemented yet.
 
 See [ROADMAP.md](ROADMAP.md) for planned work.

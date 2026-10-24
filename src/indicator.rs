@@ -1,51 +1,77 @@
-use crate::app::list_units;
-use crate::config::FilePinStore;
 use crate::desktop::{DesktopCommand, DesktopSender};
-use crate::domain::{
-    pin_statuses, Health, PinnedUnit, PinnedUnitStatus, UnitAction, UnitFilter, UnitName,
-    UnitScope, UnitState,
-};
+use crate::domain::{Health, PinnedUnitStatus, UnitAction, UnitName, UnitScope, UnitState};
 use crate::systemd::SystemctlUnitSource;
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::{StandardItem, SubMenu};
 use ksni::Icon;
+use std::cell::RefCell;
+
+/// The pinned unit statuses the tray renders, or the error that prevented
+/// loading them.
+pub type TrayStatuses = Result<Vec<PinnedUnitStatus>, String>;
 
 pub struct IndicatorController {
     handle: Handle<UnitPinTray>,
+    shown: RefCell<LastShown>,
 }
 
 impl IndicatorController {
-    pub fn refresh(&self) {
-        let _ = self
-            .handle
-            .update(|tray| tray.revision = tray.revision.wrapping_add(1));
+    /// Hands new statuses to the tray. The tray service is only woken up when
+    /// they differ from what it already shows.
+    pub fn show(&self, statuses: TrayStatuses) {
+        if !self.shown.borrow_mut().record(&statuses) {
+            return;
+        }
+
+        let _ = self.handle.update(|tray| tray.statuses = statuses);
     }
 }
 
-pub fn spawn(sender: DesktopSender) -> Result<IndicatorController, String> {
-    let handle = UnitPinTray::new(sender)
+pub fn spawn(sender: DesktopSender, statuses: TrayStatuses) -> Result<IndicatorController, String> {
+    let shown = RefCell::new(LastShown::new(statuses.clone()));
+    let handle = UnitPinTray::new(sender, statuses)
         .assume_sni_available(true)
         .spawn()
         .map_err(|error| format!("{error:?}"))?;
 
-    Ok(IndicatorController { handle })
+    Ok(IndicatorController { handle, shown })
 }
 
+#[derive(Debug)]
+struct LastShown(TrayStatuses);
+
+impl LastShown {
+    fn new(statuses: TrayStatuses) -> Self {
+        Self(statuses)
+    }
+
+    /// Remembers `statuses`; returns `true` when they differ from the last ones.
+    fn record(&mut self, statuses: &TrayStatuses) -> bool {
+        if &self.0 == statuses {
+            return false;
+        }
+
+        self.0 = statuses.clone();
+        true
+    }
+}
+
+/// Tray state lives on the ksni service thread. It only renders the cached
+/// `statuses`; loading them is the desktop's job, so menu and icon requests
+/// from the tray host never spawn `systemctl`.
 #[derive(Clone, Debug)]
 pub struct UnitPinTray {
-    store: FilePinStore,
+    statuses: TrayStatuses,
     source: SystemctlUnitSource,
     sender: DesktopSender,
-    revision: u64,
 }
 
 impl UnitPinTray {
-    fn new(sender: DesktopSender) -> Self {
+    fn new(sender: DesktopSender, statuses: TrayStatuses) -> Self {
         Self {
-            store: FilePinStore::default().unwrap_or_else(|_| FilePinStore::new("pins")),
+            statuses,
             source: SystemctlUnitSource::default(),
             sender,
-            revision: 0,
         }
     }
 }
@@ -62,11 +88,11 @@ impl ksni::Tray for UnitPinTray {
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
-        vec![health_icon(tray_icon_health(&self.statuses()))]
+        vec![health_icon(tray_icon_health(&self.statuses))]
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        let mut items = pinned_menu_items(self.statuses());
+        let mut items = pinned_menu_items(&self.statuses);
         let open_sender = self.sender.clone();
         let quit_sender = self.sender.clone();
 
@@ -99,44 +125,22 @@ impl ksni::Tray for UnitPinTray {
     }
 }
 
-impl UnitPinTray {
-    fn statuses(&self) -> Result<Vec<PinnedUnitStatus>, String> {
-        let pins = self.store.load().map_err(|error| error.to_string())?;
-
-        if pins.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let scopes = scopes_for_pins(&pins);
-        let filter = UnitFilter {
-            services_only: true,
-            ..UnitFilter::default()
-        };
-        let units =
-            list_units(&self.source, &scopes, &filter).map_err(|error| error.to_string())?;
-
-        Ok(pin_statuses(&pins, &units))
-    }
-}
-
-fn pinned_menu_items(
-    statuses: Result<Vec<PinnedUnitStatus>, String>,
-) -> Vec<ksni::MenuItem<UnitPinTray>> {
+fn pinned_menu_items(statuses: &TrayStatuses) -> Vec<ksni::MenuItem<UnitPinTray>> {
     match statuses {
         Ok(statuses) if statuses.is_empty() => {
             vec![disabled_item("No pinned services", "list-add-symbolic")]
         }
-        Ok(statuses) => statuses.into_iter().map(service_menu_item).collect(),
-        Err(error) => vec![disabled_item(&error, "dialog-error-symbolic")],
+        Ok(statuses) => statuses.iter().map(service_menu_item).collect(),
+        Err(error) => vec![disabled_item(error, "dialog-error-symbolic")],
     }
 }
 
-fn service_menu_item(status: PinnedUnitStatus) -> ksni::MenuItem<UnitPinTray> {
-    let label = status_label(&status);
+fn service_menu_item(status: &PinnedUnitStatus) -> ksni::MenuItem<UnitPinTray> {
+    let label = status_label(status);
     let icon = health_menu_icon_name(status.health);
     let scope = status.pin.scope;
-    let primary_action = primary_action(&status);
-    let name = status.pin.name;
+    let primary_action = primary_action(status);
+    let name = status.pin.name.clone();
 
     SubMenu {
         label,
@@ -163,7 +167,6 @@ fn action_item(
                 eprintln!("{error}");
             }
 
-            tray.revision = tray.revision.wrapping_add(1);
             tray.sender.send(DesktopCommand::UnitsChanged);
         }),
         ..Default::default()
@@ -179,7 +182,7 @@ fn status_label(status: &PinnedUnitStatus) -> String {
     )
 }
 
-fn tray_icon_health(statuses: &Result<Vec<PinnedUnitStatus>, String>) -> Health {
+fn tray_icon_health(statuses: &TrayStatuses) -> Health {
     let Ok(statuses) = statuses else {
         return Health::Unknown;
     };
@@ -302,26 +305,11 @@ fn health_color(health: Health) -> (u8, u8, u8) {
     }
 }
 
-fn scopes_for_pins(pins: &[PinnedUnit]) -> Vec<UnitScope> {
-    let has_user = pins.iter().any(|pin| pin.scope == UnitScope::User);
-    let has_system = pins.iter().any(|pin| pin.scope == UnitScope::System);
-    let mut scopes = Vec::new();
-
-    if has_user {
-        scopes.push(UnitScope::User);
-    }
-
-    if has_system {
-        scopes.push(UnitScope::System);
-    }
-
-    scopes
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        health_icon, health_menu_icon_name, primary_action, status_label, tray_icon_health,
+        health_icon, health_menu_icon_name, pinned_menu_items, primary_action, status_label,
+        tray_icon_health, LastShown,
     };
     use crate::domain::{
         ExpectedState, Health, PinnedUnit, PinnedUnitStatus, UnitName, UnitRecord, UnitScope,
@@ -405,6 +393,47 @@ mod tests {
             health_menu_icon_name(Health::Error),
             "io.github.joachimdunkel.UnitPin.status-error"
         );
+    }
+
+    #[test]
+    fn recording_identical_statuses_reports_no_change() {
+        let statuses = Ok(vec![status("a.service", UnitState::Active, Health::Ok)]);
+        let mut shown = LastShown::new(statuses.clone());
+
+        assert!(!shown.record(&statuses));
+    }
+
+    #[test]
+    fn recording_different_statuses_reports_change_once() {
+        let mut shown =
+            LastShown::new(Ok(vec![status("a.service", UnitState::Active, Health::Ok)]));
+        let failed = Ok(vec![status("a.service", UnitState::Failed, Health::Error)]);
+
+        assert!(shown.record(&failed));
+        assert!(!shown.record(&failed));
+    }
+
+    #[test]
+    fn recording_an_error_after_statuses_reports_change() {
+        let mut shown = LastShown::new(Ok(Vec::new()));
+
+        assert!(shown.record(&Err("systemctl failed".to_owned())));
+    }
+
+    #[test]
+    fn menu_has_one_item_per_pinned_status() {
+        let statuses = Ok(vec![
+            status("a.service", UnitState::Active, Health::Ok),
+            status("b.service", UnitState::Failed, Health::Error),
+        ]);
+
+        assert_eq!(pinned_menu_items(&statuses).len(), 2);
+    }
+
+    #[test]
+    fn menu_shows_a_placeholder_without_pins_or_on_error() {
+        assert_eq!(pinned_menu_items(&Ok(Vec::new())).len(), 1);
+        assert_eq!(pinned_menu_items(&Err("boom".to_owned())).len(), 1);
     }
 
     fn status(name: &str, state: UnitState, health: Health) -> PinnedUnitStatus {

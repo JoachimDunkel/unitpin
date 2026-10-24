@@ -9,8 +9,12 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DesktopCommand {
     ShowWindow,
+    /// The pin list changed, either from within UnitPin or on disk.
     PinsChanged,
+    /// UnitPin itself ran a unit action.
     UnitsChanged,
+    /// Units may have changed outside UnitPin (systemd signal or periodic check).
+    ExternalUnitsChanged,
     Quit,
 }
 

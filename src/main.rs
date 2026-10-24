@@ -1,10 +1,10 @@
 use std::env;
 use std::process::ExitCode;
-use unitpin::app::list_units;
+use unitpin::app::{list_units, pinned_statuses};
 use unitpin::config::FilePinStore;
 use unitpin::domain::{
-    pin_statuses, remove_pin, upsert_pin, ExpectedState, PinnedUnit, UnitAction, UnitFilter,
-    UnitName, UnitScope, UnitState,
+    remove_pin, upsert_pin, ExpectedState, PinnedUnit, UnitAction, UnitFilter, UnitName, UnitScope,
+    UnitState,
 };
 use unitpin::systemd::SystemctlUnitSource;
 
@@ -87,19 +87,10 @@ fn pins_command() -> Result<(), String> {
     let store = FilePinStore::default().map_err(|e| e.to_string())?;
     let pins = store.load().map_err(|e| e.to_string())?;
 
-    if pins.is_empty() {
-        return Ok(());
-    }
-
-    let scopes = scopes_for_pins(&pins);
     let source = SystemctlUnitSource::default();
-    let filter = UnitFilter {
-        services_only: true,
-        ..UnitFilter::default()
-    };
-    let units = list_units(&source, &scopes, &filter).map_err(|e| e.to_string())?;
+    let statuses = pinned_statuses(&pins, &source).map_err(|e| e.to_string())?;
 
-    for status in pin_statuses(&pins, &units) {
+    for status in statuses {
         let state = status
             .unit
             .as_ref()
@@ -276,22 +267,6 @@ fn parse_state_option(value: &str) -> Result<UnitState, String> {
     }
 }
 
-fn scopes_for_pins(pins: &[PinnedUnit]) -> Vec<UnitScope> {
-    let has_user = pins.iter().any(|pin| pin.scope == UnitScope::User);
-    let has_system = pins.iter().any(|pin| pin.scope == UnitScope::System);
-    let mut scopes = Vec::new();
-
-    if has_user {
-        scopes.push(UnitScope::User);
-    }
-
-    if has_system {
-        scopes.push(UnitScope::System);
-    }
-
-    scopes
-}
-
 fn health_label(health: unitpin::domain::Health) -> &'static str {
     match health {
         unitpin::domain::Health::Ok => "ok",
@@ -303,9 +278,7 @@ fn health_label(health: unitpin::domain::Health) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{scopes_for_pins, ListOptions, PinOptions};
-    use std::str::FromStr;
-    use unitpin::domain::{ExpectedState, PinnedUnit, UnitName};
+    use super::{ListOptions, PinOptions};
     use unitpin::domain::{UnitScope, UnitState};
 
     #[test]
@@ -351,16 +324,5 @@ mod tests {
         let result = PinOptions::parse(&["onedrive.service".into()]);
 
         assert!(result.is_err());
-    }
-
-    #[test]
-    fn scopes_for_pins_returns_only_needed_scopes() {
-        let pins = vec![PinnedUnit::new(
-            UnitName::from_str("onedrive.service").unwrap(),
-            UnitScope::User,
-            ExpectedState::Active,
-        )];
-
-        assert_eq!(scopes_for_pins(&pins), vec![UnitScope::User]);
     }
 }
