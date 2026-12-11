@@ -4,12 +4,20 @@ BINDIR ?= $(PREFIX)/bin
 DATADIR ?= $(PREFIX)/share
 ICONDIR = $(DATADIR)/icons/hicolor
 
-.PHONY: build check test fmt release run-indicator verify install install-user uninstall uninstall-user autostart uninstall-autostart
+.PHONY: check-deps build check test fmt release run-indicator verify install install-user uninstall uninstall-user autostart uninstall-autostart
 
-build:
+check-deps:
+	@pkg-config --exists gtk4 2>/dev/null || { \
+		echo "error: GTK4 development files not found (pkg-config: gtk4)." >&2; \
+		echo "On Debian/Ubuntu install the build dependencies with:" >&2; \
+		echo "  sudo apt update && sudo apt install -y curl build-essential pkg-config libgtk-4-dev" >&2; \
+		echo "See README.md (Requirements) for other distributions." >&2; \
+		exit 1; }
+
+build: check-deps
 	cargo build
 
-release:
+release: check-deps
 	cargo build --release
 
 check:
